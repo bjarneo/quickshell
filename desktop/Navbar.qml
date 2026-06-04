@@ -1720,8 +1720,10 @@ Item {
     // ---------- Surfaces ----------
     // Both bar faces are instantiated; only the one matching barVariant maps
     // to the edge (the other is an unmapped, zero-exclusive-zone window).
-    Bar              { root: root; visible: root.barVariant === "zen" }
-    BarHacker        { root: root; visible: root.barVariant === "hackerman" }
+    Bar       { root: root; visible: root.barVariant === "zen";       targetScreen: Quickshell.screens[0] }
+    Bar       { root: root; visible: root.barVariant === "zen"       && Quickshell.screens.length > 1; targetScreen: Quickshell.screens.length > 1 ? Quickshell.screens[1] : null }
+    BarHacker { root: root; visible: root.barVariant === "hackerman"; targetScreen: Quickshell.screens[0] }
+    BarHacker { root: root; visible: root.barVariant === "hackerman" && Quickshell.screens.length > 1; targetScreen: Quickshell.screens.length > 1 ? Quickshell.screens[1] : null }
     TooltipOverlay   { root: root }
     CalendarPopup    { root: root }
     ScreenshotsPopup { root: root }
