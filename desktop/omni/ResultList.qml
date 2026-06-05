@@ -147,7 +147,7 @@ Item {
                 // path doesn't push the title text off the row.
                 text: row.modelData.rawCategory
                       ? (row.modelData.category || "")
-                      : (row.modelData.category || "").toUpperCase()
+                      : (row.modelData.displayCategory || row.modelData.category || "").toUpperCase()
                 color: row.isSelected ? rl.omni.seal : rl.omni.inkDeep
                 opacity: row.isSelected ? 0.95 : 0.65
                 font.family: rl.omni.mono
@@ -212,6 +212,7 @@ Item {
                 if (o.histMode) return "NO HISTORY YET";
                 if (o.procMode)  return rl.processes.running ? "LOADING…" : "NO PROCESSES";
                 if (o.themeMode) return rl.themes.loaded ? "NO THEMES MATCH" : "LOADING THEMES…";
+                if (o.clipMode)  return o.clipRunning ? "LOADING CLIPBOARD…" : "NO CLIPBOARD HISTORY";
                 return o.appsLoaded ? "NOTHING MATCHES" : "INDEXING APPS…";
             }
             color: rl.omni.inkDeep

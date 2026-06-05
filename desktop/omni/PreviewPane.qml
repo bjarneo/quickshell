@@ -35,6 +35,7 @@ Item {
             if (o.ghMode) return o.previewRepo;
             if (o.procMode) return it ? it.title : "";
             if (o.themeMode) return it ? it.title : "";
+            if (o.clipMode) return it ? it.title : "";
             return o.previewPath ? Data.basename(o.previewPath) : "";
         }
         color: pp.omni.ink
@@ -80,6 +81,9 @@ Item {
             if (o.procMode) return it ? ("pid " + (it.pid || "") + "  ·  ↵ kills (SIGTERM)") : "";
             if (o.themeMode) return it
                 ? (it.isActive ? "ACTIVE  ·  ↵ reapplies" : "↵ applies theme")
+                : "";
+            if (o.clipMode) return it
+                ? ((it.previewMeta || "TEXT") + "  ·  ↵ restores to clipboard")
                 : "";
             return o.previewPath ? Data.tildify(Data.dirname(o.previewPath), o.homeDir) : "";
         }
@@ -131,6 +135,7 @@ Item {
                 if (o.ghMode)    return "SELECT A REPO";
                 if (o.procMode)  return "SELECT A PROCESS";
                 if (o.themeMode) return "SELECT A THEME";
+                if (o.clipMode)  return o.clipRunning ? "LOADING CLIPBOARD..." : "NO CLIPBOARD HISTORY";
                 return o.query.length === 0 ? "PREVIEW APPEARS HERE" : "SELECT A FILE";
             }
             color: pp.omni.inkDeep

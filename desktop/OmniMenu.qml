@@ -94,6 +94,7 @@ Item {
     readonly property bool histMode: root.categoryFilter === Data.histCategory
     readonly property bool procMode:  root.categoryFilter === Data.procCategory
     readonly property bool themeMode: root.categoryFilter === Data.themeCategory
+    readonly property bool clipMode:  root.categoryFilter === Data.clipCategory
     // Quick mode swaps the result list for a live-tile grid. Tiles bind
     // to nav telemetry for instantaneous state; clicking one drops an
     // expanded detail panel below the grid with that tile's adjustments.
@@ -239,10 +240,19 @@ Item {
     }
     readonly property alias fileItems:    fileSearch.items
     readonly property alias fdRunning:    fileSearch.running
-    readonly property alias previewPath:  fileSearch.previewPath
-    readonly property alias previewText:  fileSearch.previewText
-    readonly property alias previewMeta:  fileSearch.previewMeta
-    readonly property alias previewKind:  fileSearch.previewKind
+    readonly property var previewItem: root.filteredItems[root.selectedIndex] || null
+    readonly property string previewPath: root.clipMode && root.previewItem
+        ? (root.previewItem.previewPath || "")
+        : fileSearch.previewPath
+    readonly property string previewText: root.clipMode && root.previewItem
+        ? (root.previewItem.title || "")
+        : fileSearch.previewText
+    readonly property string previewMeta: root.clipMode && root.previewItem
+        ? (root.previewItem.previewMeta || "")
+        : fileSearch.previewMeta
+    readonly property string previewKind: root.clipMode && root.previewItem
+        ? (root.previewItem.clipboardKind === "image" && root.previewItem.previewPath ? "image" : "text")
+        : fileSearch.previewKind
 
     Processes {
         id: processes
@@ -260,6 +270,13 @@ Item {
     }
     readonly property alias themeItems:   themes.items
     readonly property alias themeLoaded:  themes.loaded
+
+    ClipboardItems {
+        id: clipboardItems
+        active: root.clipMode && !root.tldrMode && !root.llmMode
+    }
+    readonly property alias clipItems:    clipboardItems.items
+    readonly property alias clipRunning:  clipboardItems.running
 
     // tldr-backed CLI help preview. Triggered by `$ <name>` in the query.
     TldrSearch {
@@ -290,7 +307,7 @@ Item {
     readonly property alias chatSubmitted: ollamaChat.submitted
     readonly property alias chatModel:     ollamaChat.model_
 
-    readonly property bool previewActive: root.tldrMode || root.llmMode || root.fileMode || root.ghMode || root.procMode || root.themeMode
+    readonly property bool previewActive: root.tldrMode || root.llmMode || root.fileMode || root.ghMode || root.procMode || root.themeMode || root.clipMode
     readonly property bool previewHasContent: {
         if (root.tldrMode) return root.tldrPreview !== "";
         if (root.llmMode) {
@@ -305,6 +322,7 @@ Item {
         }
         if (root.fileMode || root.ghMode)
             return root.previewPath !== "" || root.previewRepoUrl !== "";
+        if (root.clipMode) return !!root.previewItem;
         if (root.procMode) return processes.previewPid !== "";
         if (root.themeMode) {
             const it = root.filteredItems[root.selectedIndex];
@@ -373,7 +391,7 @@ Item {
     // 200+ entry array on unrelated property touches.
     property var omarchy: []
     property var nav: []
-    readonly property var allItems: root.omarchy.concat(appScan.apps).concat(navbarApps.items).concat(tuis.items).concat(themes.items)
+    readonly property var allItems: root.omarchy.concat(appScan.apps).concat(navbarApps.items).concat(tuis.items).concat(themes.items).concat(clipboardItems.items)
 
     // ---------- Launcher ----------
     // Matches omarchy's launch convention (see omarchy-launch-or-focus):
@@ -398,6 +416,15 @@ Item {
         // Process kill — refresh stays in-mode so you can chain kills.
         if (item.isProcess) {
             processes.killPid(item.pid, false);
+            return;
+        }
+        if (item.isClipboard) {
+            runner.command = ["sh", "-c",
+                "printf '%s\\n' \"$1\" | cliphist decode | wl-copy",
+                "sh", item.raw || ""];
+            runner.running = false;
+            runner.running = true;
+            root.close();
             return;
         }
         // Theme apply — fire and forget; omarchy-theme-set rebuilds
@@ -592,6 +619,7 @@ Item {
         else if (root.histMode)  pool = bookmarks.historyItems;
         else if (root.procMode)  pool = root.procItems;
         else if (root.themeMode) pool = root.themeItems;
+        else if (root.clipMode)  pool = root.clipItems;
         else if (filter !== "")  pool = root.allItems.filter(it => it.category === filter);
         else                     pool = root.navRows.concat(root.allItems);
 
@@ -603,7 +631,7 @@ Item {
         // and category filters keep their existing pool unchanged.
         if (tokens.length === 0) {
             if (root.favMode || root.histMode || root.procMode
-                || root.themeMode || filter !== "") {
+                || root.themeMode || root.clipMode || filter !== "") {
                 return pool.length <= cap ? pool : pool.slice(0, cap);
             }
             const favs = bookmarks.favouriteItems.slice(0, 5);

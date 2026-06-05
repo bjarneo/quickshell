@@ -251,7 +251,7 @@ Everything lives under `desktop/`. The palette is split between `OmniMenu.qml` (
 | `omni/SearchInput.qml` | Magnifier glyph, query text, blinking caret. Hidden in Quick mode. |
 | `omni/QuickContainer.qml` | Quick-mode tile grid + tile detail panel + the per-tile `QuickXxxBody` switch. |
 | `omni/ResultList.qml` | ListView and row delegate (icon, title, favourite star, category label). |
-| `omni/PreviewPane.qml` | Preview header and body for file / gh / proc / theme / tldr / chat modes. |
+| `omni/PreviewPane.qml` | Preview header and body for file / gh / proc / theme / clipboard / tldr / chat modes. |
 | `omni/Footer.qml` | Exec line for the selected item. |
 | `omni/Format.js` | Markdown formatters for the tldr and chat previews. |
 | `omni/Tiles.js` | Quick-tile static data + dynamic builder against navbar telemetry. |
@@ -298,9 +298,18 @@ qs -n -d -c desktop
 | brightnessctl | Backlight slider in the display popup. |
 | hyprsunset | Color temperature and gamma in the display popup. |
 | jq, curl | Weather popup data fetch from wttr.in. |
+| cliphist, wl-clipboard | Optional Omni clipboard history drill-in and image previews. |
 | yq | Provides `tomlq` for the theme-set hook's TOML-to-JSON pass. |
 | fd, gh | File search and GitHub repo search drill-downs (optional). |
 | dragon-drop | Drag-and-drop hand-off for the videos popup (optional, AUR). |
+
+The Clipboard category reads existing `cliphist` history only; it does not install or manage a watcher. To populate history, start this from your Wayland session or autostart:
+
+```sh
+wl-paste --watch cliphist store
+```
+
+Image previews are decoded into `${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/omni-clipboard`. Clipboard contents and previews stay local.
 
 ## Troubleshooting
 
