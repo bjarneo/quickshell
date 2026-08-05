@@ -11,7 +11,7 @@ import Quickshell.Io
 // workspace / window change (debounced 400ms), shells out to `grim` to grab
 // each monitor's currently-visible workspace into:
 //
-//     ~/.cache/quickshell/expose/ws-<id>.png   (~900x500, ~50KB)
+//     ~/.cache/quickshell/expose/ws-<id>.png   (logical monitor resolution)
 //
 // Workspaces visited at least once during the session show as real pixels;
 // never-visited workspaces fall back to a schematic class-name view. The
@@ -189,8 +189,34 @@ ShellRoot {
 
     Process { id: runner; running: false }
     function dispatch(args) { runner.command = ["hyprctl"].concat(args); runner.running = false; runner.running = true; }
-    function jumpWorkspace(wsId) { root.open = false; root.dispatch(["dispatch", "workspace", String(wsId)]); }
-    function focusWindow(addr) { root.open = false; root.dispatch(["dispatch", "focuswindow", "address:" + addr]); }
+    function jumpWorkspace(wsId) {
+        root.open = false;
+        root.dispatch(["dispatch", "hl.dsp.focus({ workspace = " + String(wsId) + " })"]);
+    }
+    function focusWindow(addr) {
+        let targetWs = null;
+        for (let i = 0; i < root.clients.length; i++) {
+            const c = root.clients[i];
+            if (c.address === addr && c.workspace) {
+                targetWs = c.workspace.id;
+                break;
+            }
+        }
+
+        root.open = false;
+        if (targetWs !== null && targetWs > 0) {
+            // Focus the target workspace before focusing its window. Doing
+            // both in one batch avoids the focus request being ignored while the
+            // target workspace is inactive.
+            root.dispatch([
+                "--batch",
+                "dispatch hl.dsp.focus({ workspace = " + String(targetWs) + " })"
+                    + " ; dispatch hl.dsp.focus({ window = \"address:" + addr + "\" })",
+            ]);
+        } else {
+            root.dispatch(["dispatch", "hl.dsp.focus({ window = \"address:" + addr + "\" })"]);
+        }
+    }
     function jumpSelected() { const ws = root.workspaces[root.selectedIndex]; if (ws) root.jumpWorkspace(ws.id); }
 
     function clientsInWorkspace(wsId) {
@@ -234,7 +260,7 @@ ShellRoot {
             + "    if not wid or wid<=0: continue\n"
             + "    dst=f\"{out}/ws-{wid}.png\"\n"
             + "    tmp=dst+\".tmp\"\n"
-            + "    r=subprocess.run([\"grim\",\"-o\",m[\"name\"],\"-s\",\"0.35\",tmp],\n"
+            + "    r=subprocess.run([\"grim\",\"-o\",m[\"name\"],\"-s\",\"1\",tmp],\n"
             + "                     stderr=subprocess.DEVNULL)\n"
             + "    if r.returncode==0 and os.path.exists(tmp):\n"
             + "        os.replace(tmp,dst)\n"
