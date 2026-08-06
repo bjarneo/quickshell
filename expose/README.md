@@ -1,6 +1,6 @@
 # expose
 
-Mission-Control-style workspace overview with real per-workspace thumbnails. Triggered by IPC. Click a tile to jump, click a window inside the tile to focus it directly.
+Mission-Control-style workspace overview with real per-workspace thumbnails and an inline omni search dock. Triggered by IPC. Click a tile to jump, click a window inside the tile to focus it directly.
 
 ```
 ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
@@ -58,11 +58,13 @@ qs -c expose ipc call expose capture   # force a fresh capture of all visible wo
 
 | Key | Action |
 | --- | --- |
-| arrows / hjkl | move selection |
-| Tab / Shift+Tab | next / previous |
-| 1-9 | jump directly to that workspace |
-| Enter, Space | jump to selected workspace |
-| Esc, q | dismiss |
+| arrows / hjkl | move workspace selection |
+| Tab / Shift+Tab | next / previous workspace |
+| any printable key | open inline omni search |
+| arrows / Tab / Shift+Tab | move through search results while typing |
+| 1-9 | jump directly to that workspace when search is idle |
+| Enter | jump to the selected workspace or run the selected search result |
+| Esc | clear the search, then dismiss |
 
 Click on the dim backdrop also dismisses. Hovering a tile selects it.
 
@@ -84,4 +86,4 @@ If `grim` is missing the module still works, it just falls back to the schematic
 
 ## Theming
 
-Reads `~/.config/omarchy/current/theme/colors.toml` for `background`, `foreground`, `accent`, `color1`, `color7`, `color8`. Re-themes live on `omarchy theme set`. Serif for the kanji markers and overview title, JetBrainsMono for window class labels and badges.
+Reads `~/.config/omarchy/current/theme/colors.toml` for `background`, `foreground`, `accent`, `color1`, `color7`, `color8`. Re-themes live on `omarchy theme set`. Serif for the workspace markers; JetBrainsMono for window class labels, badges, and the inline omni search.
