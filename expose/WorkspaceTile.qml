@@ -33,8 +33,12 @@ Item {
     property int wsIndex: 0
 
     // ---- derived ----
-    readonly property real monW: mon && mon.width  ? mon.width  : 1920
-    readonly property real monH: mon && mon.height ? mon.height : 1080
+    // Hyprland reports monitor dimensions in physical pixels, while client
+    // geometry and grim -s 1 screenshots use logical pixels.
+    readonly property real monW: mon && mon.width
+        ? mon.width / (mon.scale || 1) : 1920
+    readonly property real monH: mon && mon.height
+        ? mon.height / (mon.scale || 1) : 1080
     readonly property color stripeColor: focused
         ? tile.shell.seal
         : (current ? tile.shell.indigo : Qt.rgba(tile.shell.sumi.r, tile.shell.sumi.g, tile.shell.sumi.b, 0.45))

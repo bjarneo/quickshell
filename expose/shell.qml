@@ -11,7 +11,7 @@ import Quickshell.Io
 // workspace / window change (debounced 400ms), shells out to `grim` to grab
 // each monitor's currently-visible workspace into:
 //
-//     ~/.cache/quickshell/expose/ws-<id>.png   (~900x500, ~50KB)
+//     ~/.cache/quickshell/expose/ws-<id>.png   (logical monitor resolution)
 //
 // Workspaces visited at least once during the session show as real pixels;
 // never-visited workspaces fall back to a schematic class-name view. The
@@ -81,15 +81,68 @@ ShellRoot {
     property var availableThumbs: ({})  // { wsId: true } for ws-N.png files that exist
     property real revealPhase: 0  // 0..1, drives the stagger reveal of tiles
 
+    // The expose surface hosts the omni search state directly. The desktop
+    // palette is loaded as a component so this config can share its search
+    // implementation without creating a second layer-shell window.
+    readonly property string desktopConfigDir: Quickshell.env("HOME") + "/.config/quickshell/desktop"
+    property var omniSearch: omniLoader.item
+
+    Loader {
+        id: omniThemeLoader
+        source: root.desktopConfigDir + "/Theme.qml"
+        active: true
+    }
+    Loader { id: omniLoader; active: false }
+
+    function loadOmni() {
+        if (omniThemeLoader.item && !omniLoader.item) {
+            omniLoader.setSource(root.desktopConfigDir + "/OmniMenu.qml", {
+                theme: omniThemeLoader.item,
+                embedded: true
+            });
+            omniLoader.active = true;
+        }
+    }
+
+    Connections {
+        target: omniThemeLoader
+        function onLoaded() { root.loadOmni(); }
+    }
+    Connections {
+        target: omniLoader
+        function onLoaded() {
+            const o = omniLoader.item;
+            omniInputLoader.setSource(root.desktopConfigDir + "/omni/SearchInput.qml", { omni: o });
+            omniResultLoader.setSource(root.desktopConfigDir + "/omni/ResultList.qml", {
+                omni: o,
+                bookmarks: o.omniBookmarks,
+                processes: o.omniProcesses,
+                themes: o.omniThemes,
+                ollamaChat: o.omniOllamaChat
+            });
+            if (root.open) o.open();
+        }
+    }
+    Connections {
+        target: omniResultLoader
+        function onLoaded() {
+            if (root.omniSearch && omniResultLoader.item)
+                root.omniSearch.externalList = omniResultLoader.item.list;
+        }
+    }
+    Component.onCompleted: root.loadOmni()
+
     function hasThumb(wsId) { return root.availableThumbs[wsId] === true; }
 
     onOpenChanged: {
         if (root.open) {
             revealPhase = 0;
             revealAnim.restart();
+            if (omniSearch) omniSearch.open();
         } else {
             revealAnim.stop();
             revealPhase = 0;
+            if (omniSearch) omniSearch.close();
         }
     }
     NumberAnimation {
@@ -189,8 +242,34 @@ ShellRoot {
 
     Process { id: runner; running: false }
     function dispatch(args) { runner.command = ["hyprctl"].concat(args); runner.running = false; runner.running = true; }
-    function jumpWorkspace(wsId) { root.open = false; root.dispatch(["dispatch", "workspace", String(wsId)]); }
-    function focusWindow(addr) { root.open = false; root.dispatch(["dispatch", "focuswindow", "address:" + addr]); }
+    function jumpWorkspace(wsId) {
+        root.open = false;
+        root.dispatch(["dispatch", "hl.dsp.focus({ workspace = " + String(wsId) + " })"]);
+    }
+    function focusWindow(addr) {
+        let targetWs = null;
+        for (let i = 0; i < root.clients.length; i++) {
+            const c = root.clients[i];
+            if (c.address === addr && c.workspace) {
+                targetWs = c.workspace.id;
+                break;
+            }
+        }
+
+        root.open = false;
+        if (targetWs !== null && targetWs > 0) {
+            // Focus the target workspace before focusing its window. Doing
+            // both in one batch avoids the focus request being ignored while the
+            // target workspace is inactive.
+            root.dispatch([
+                "--batch",
+                "dispatch hl.dsp.focus({ workspace = " + String(targetWs) + " })"
+                    + " ; dispatch hl.dsp.focus({ window = \"address:" + addr + "\" })",
+            ]);
+        } else {
+            root.dispatch(["dispatch", "hl.dsp.focus({ window = \"address:" + addr + "\" })"]);
+        }
+    }
     function jumpSelected() { const ws = root.workspaces[root.selectedIndex]; if (ws) root.jumpWorkspace(ws.id); }
 
     function clientsInWorkspace(wsId) {
@@ -234,7 +313,7 @@ ShellRoot {
             + "    if not wid or wid<=0: continue\n"
             + "    dst=f\"{out}/ws-{wid}.png\"\n"
             + "    tmp=dst+\".tmp\"\n"
-            + "    r=subprocess.run([\"grim\",\"-o\",m[\"name\"],\"-s\",\"0.35\",tmp],\n"
+            + "    r=subprocess.run([\"grim\",\"-o\",m[\"name\"],\"-s\",\"1\",tmp],\n"
             + "                     stderr=subprocess.DEVNULL)\n"
             + "    if r.returncode==0 and os.path.exists(tmp):\n"
             + "        os.replace(tmp,dst)\n"
@@ -378,11 +457,72 @@ ShellRoot {
                 focus: root.open
                 Keys.onPressed: function(e) {
                     if (!root.open) return;
-                    if (e.key === Qt.Key_Escape || e.key === Qt.Key_Q) {
-                        root.open = false; e.accepted = true; return;
-                    }
+                    const omni = root.omniSearch;
+                    const query = omni ? omni.query : "";
                     const n = root.workspaces.length;
                     if (n === 0) return;
+
+                    // Expose owns the keyboard focus. While the omni query is
+                    // active, arrows and Enter operate on its inline results;
+                    // with an empty query they continue to switch workspaces.
+                    if (e.key === Qt.Key_Escape) {
+                        if (query.length > 0) {
+                            if (omni) {
+                                omni.query = "";
+                                omni.selectedIndex = 0;
+                            }
+                        } else {
+                            root.open = false;
+                        }
+                        e.accepted = true; return;
+                    }
+                    if (query.length > 0 && omni) {
+                        if (e.key === Qt.Key_Right || e.key === Qt.Key_Down
+                            || (e.key === Qt.Key_Tab && !(e.modifiers & Qt.ShiftModifier))) {
+                            omni.moveSelection(1, true); e.accepted = true; return;
+                        }
+                        if (e.key === Qt.Key_Left || e.key === Qt.Key_Up
+                            || e.key === Qt.Key_Backtab
+                            || (e.key === Qt.Key_Tab && (e.modifiers & Qt.ShiftModifier))) {
+                            omni.moveSelection(-1, true); e.accepted = true; return;
+                        }
+                        if (e.key === Qt.Key_PageDown) {
+                            omni.moveSelection(8, false); e.accepted = true; return;
+                        }
+                        if (e.key === Qt.Key_PageUp) {
+                            omni.moveSelection(-8, false); e.accepted = true; return;
+                        }
+                        if (e.key === Qt.Key_Backspace) {
+                            omni.query = query.slice(0, -1);
+                            omni.selectedIndex = 0;
+                            e.accepted = true; return;
+                        }
+                        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
+                            const item = omni.filteredItems[omni.selectedIndex];
+                            if (item) omni.activate(item);
+                            e.accepted = true; return;
+                        }
+                    }
+
+                    // Direct workspace numbers remain available when the
+                    // search bar is idle, matching the original expose flow.
+                    if (query.length === 0 && e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
+                        const i = e.key - Qt.Key_1;
+                        if (i < n) { root.selectedIndex = i; root.jumpSelected(); }
+                        e.accepted = true; return;
+                    }
+
+                    // Typing anywhere on the overview pivots into omni search,
+                    // just like a desktop overview. This comes before the
+                    // hjkl aliases so those letters remain searchable.
+                    if (e.text && e.text.length === 1
+                        && e.text.charCodeAt(0) >= 32 && e.text.charCodeAt(0) !== 127) {
+                        if (!omni) return;
+                        omni.query += e.text;
+                        omni.selectedIndex = 0;
+                        e.accepted = true; return;
+                    }
+
                     if (e.key === Qt.Key_Right || e.key === Qt.Key_L
                         || (e.key === Qt.Key_Tab && !(e.modifiers & Qt.ShiftModifier))) {
                         root.selectedIndex = (root.selectedIndex + 1) % n; e.accepted = true; return;
@@ -399,97 +539,9 @@ ShellRoot {
                     }
                     if (e.key === Qt.Key_Home) { root.selectedIndex = 0; e.accepted = true; return; }
                     if (e.key === Qt.Key_End)  { root.selectedIndex = n - 1; e.accepted = true; return; }
-                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
+                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
                         root.jumpSelected(); e.accepted = true; return;
                     }
-                    if (e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
-                        const i = e.key - Qt.Key_1;
-                        if (i < n) { root.selectedIndex = i; root.jumpSelected(); }
-                        e.accepted = true; return;
-                    }
-                }
-            }
-
-            // ---- title block ----
-            // 概観 (gaikan) — "overview" — set large in serif, with a
-            // brush-stroke divider beneath punctuated by a vermilion hanko
-            // dot, then a tiny romaji caption with the workspace count.
-            Item {
-                id: titleBlock
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                anchors.topMargin: 44
-                width: Math.min(520, parent.width - 200)
-                height: 92
-                opacity: root.open ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 260 } }
-
-                Text {
-                    id: titleKanji
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: parent.top
-                    text: "概観"
-                    color: root.ink
-                    opacity: 0.92
-                    font.family: root.serif
-                    font.pixelSize: 32
-                    font.letterSpacing: 14
-                    font.weight: Font.Light
-                }
-
-                // Brush-stroke divider: two short hairlines tapered toward a
-                // central vermilion dot. Reads like a sumi-e flick from each
-                // side meeting at a hanko stamp.
-                Item {
-                    id: divider
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: titleKanji.bottom
-                    anchors.topMargin: 14
-                    width: 280; height: 8
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: (parent.width - dot.width) / 2 - 10
-                        height: 1
-                        color: root.sumi
-                        opacity: 0.42
-                    }
-                    Rectangle {
-                        id: dot
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 6; height: 6; radius: 3
-                        color: root.seal
-                        rotation: -8
-                        SequentialAnimation on opacity {
-                            loops: Animation.Infinite
-                            NumberAnimation { from: 0.85; to: 1.0; duration: 1400; easing.type: Easing.InOutSine }
-                            NumberAnimation { from: 1.0; to: 0.85; duration: 1400; easing.type: Easing.InOutSine }
-                        }
-                    }
-                    Rectangle {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: (parent.width - dot.width) / 2 - 10
-                        height: 1
-                        color: root.sumi
-                        opacity: 0.42
-                    }
-                }
-
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: divider.bottom
-                    anchors.topMargin: 12
-                    text: "exposé · " + root.kanji(root.workspaces.length) + " · "
-                        + root.workspaces.length + (root.workspaces.length === 1 ? " workspace" : " workspaces")
-                    color: root.sumi
-                    opacity: 0.65
-                    font.family: root.serif
-                    font.pixelSize: 11
-                    font.italic: true
-                    font.letterSpacing: 4
                 }
             }
 
@@ -497,8 +549,8 @@ ShellRoot {
             Item {
                 id: grid
                 anchors.fill: parent
-                anchors.topMargin: 178
-                anchors.bottomMargin: 108
+                anchors.topMargin: 76
+                anchors.bottomMargin: 176
                 anchors.leftMargin: 96
                 anchors.rightMargin: 96
 
@@ -565,13 +617,105 @@ ShellRoot {
                 }
             }
 
+            // ---- inline omni search ----
+            // The launcher shares the expose surface: idle state is a small
+            // bottom-centered pill, while typed queries grow a result stack
+            // upward without opening another layer-shell window.
+            Connections {
+                target: root.omniSearch
+                function onVisible_Changed() {
+                    if (root.open && root.omniSearch && !root.omniSearch.visible_)
+                        root.open = false;
+                }
+            }
+            Item {
+                id: omniDock
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 52
+                width: Math.min(720, parent.width - 160)
+                height: 54 + (root.omniSearch && root.omniSearch.query.length > 0
+                    ? Math.min(350, Math.max(76, root.omniSearch.filteredItems.length * 38 + 16)) + 12
+                    : 0)
+                z: 20
+                visible: root.open
+                opacity: root.open ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+                Rectangle {
+                    id: searchPill
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 54
+                    radius: 16
+                    color: Qt.rgba(root.paper.r, root.paper.g, root.paper.b, 0.97)
+                    border.color: root.omniSearch && root.omniSearch.query.length > 0 ? root.seal
+                        : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.28)
+                    border.width: root.omniSearch && root.omniSearch.query.length > 0 ? 2 : 1
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
+                    Behavior on border.width { NumberAnimation { duration: 120 } }
+
+                    Loader {
+                        id: omniInputLoader
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 20
+                        anchors.rightMargin: 132
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 34
+                    }
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.omniSearch && root.omniSearch.query.length > 0
+                            ? (root.omniSearch.filteredItems.length + " results")
+                            : "OMNI  ·  TYPE TO SEARCH"
+                        color: root.sumi
+                        opacity: 0.78
+                        font.family: root.mono
+                        font.pixelSize: 10
+                        font.letterSpacing: 1
+                    }
+                }
+
+                Item {
+                    id: omniResults
+                    visible: root.omniSearch && root.omniSearch.query.length > 0
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: searchPill.top
+                    anchors.bottomMargin: 12
+                    height: visible
+                        ? Math.min(350, Math.max(76, root.omniSearch.filteredItems.length * 38 + 16))
+                        : 0
+                    z: 21
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 14
+                        color: Qt.rgba(root.paper.r, root.paper.g, root.paper.b, 0.98)
+                        border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.24)
+                        border.width: 1
+                    }
+
+                    Loader {
+                        id: omniResultLoader
+                        anchors.fill: parent
+                        anchors.margins: 8
+                    }
+                }
+            }
+
             // ---- footer ----
             Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 40
-                height: 28
+                anchors.bottomMargin: 16
+                height: 24
                 opacity: root.open ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 260 } }
 

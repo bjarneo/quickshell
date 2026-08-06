@@ -36,6 +36,10 @@ Item {
     // Named `navbar` to avoid colliding with the existing `nav: []`
     // category-row array further down.
     property var navbar: null
+    // Expose can host the palette's search state and result list inside its
+    // own layer-shell surface. In that mode the normal fullscreen panel and
+    // global shortcuts stay dormant; the owning surface handles focus.
+    property bool embedded: false
 
     readonly property color paper:   theme.paper
     readonly property color ink:     theme.ink
@@ -140,6 +144,7 @@ Item {
     function collapseTile() { root.expandedTile = null; }
 
     Bookmarks { id: bookmarks }
+    readonly property alias omniBookmarks: bookmarks
 
     // ---------- Quick tiles ----------
     // Split into a *static* base array (the Repeater's model) and a
@@ -249,6 +254,7 @@ Item {
         active: root.procMode && !root.tldrMode && !root.llmMode
         selectedItem: root.filteredItems[root.selectedIndex] || null
     }
+    readonly property alias omniProcesses: processes
     readonly property alias procItems:    processes.items
     readonly property alias procRunning:  processes.running
     readonly property alias procPreviewText: processes.previewText
@@ -258,6 +264,7 @@ Item {
         id: themes
         active: root.themeMode && !root.tldrMode && !root.llmMode
     }
+    readonly property alias omniThemes: themes
     readonly property alias themeItems:   themes.items
     readonly property alias themeLoaded:  themes.loaded
 
@@ -282,6 +289,7 @@ Item {
         active: root.llmMode
         mode: root.cmdMode ? "command" : "chat"
     }
+    readonly property alias omniOllamaChat: ollamaChat
     readonly property alias chatItems:     ollamaChat.items
     readonly property alias chatRunning:   ollamaChat.running
     readonly property alias chatPreview:   ollamaChat.previewText
@@ -387,6 +395,7 @@ Item {
     //                      ||, &&, redirects) work alongside plain
     //                      argv-style commands without a special case
     Process { id: runner; running: false }
+    property var externalList: null
     function activate(item) {
         if (!item) return;
         if (item.isCategory) {
@@ -680,7 +689,8 @@ Item {
         next = wrap ? ((next % n) + n) % n
                     : Math.max(0, Math.min(n - 1, next));
         root.selectedIndex = next;
-        resultListInstance.list.positionViewAtIndex(next, ListView.Contain);
+        const view = root.externalList || resultListInstance.list;
+        if (view) view.positionViewAtIndex(next, ListView.Contain);
     }
 
     // Grid-aware step for Quick mode. `delta` may exceed ±1 (arrow Up/Down
@@ -724,13 +734,13 @@ Item {
     //   bind = ALT,   SPACE, global, quickshell:palette-quick
     GlobalShortcut {
         appid: "quickshell"
-        name: "palette-toggle"
+        name: root.embedded ? "palette-toggle-embedded" : "palette-toggle"
         description: "Toggle omni-menu palette"
         onPressed: root.toggle()
     }
     GlobalShortcut {
         appid: "quickshell"
-        name: "palette-quick"
+        name: root.embedded ? "palette-quick-embedded" : "palette-quick"
         description: "Open omni-menu pivoted to Quick"
         onPressed: { root.open(); root.categoryFilter = "Quick"; }
     }
@@ -738,13 +748,14 @@ Item {
     // ---------- Panel ----------
     PanelWindow {
         id: panel
-        visible: root.visible_ || reveal > 0.001
+        visible: !root.embedded && (root.visible_ || reveal > 0.001)
         color: "transparent"
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "omni-menu"
-        WlrLayershell.keyboardFocus: root.visible_ ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: !root.embedded && root.visible_
+            ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         property real reveal: root.visible_ ? 1 : 0
         // Open and close are both instant: SUPER+SPACE paints the palette on
